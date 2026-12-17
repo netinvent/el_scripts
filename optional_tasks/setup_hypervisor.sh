@@ -342,7 +342,7 @@ log "#### Cleanup system files ####"
 
 # Clean up log files, caches and temp
 # Clear caches, files, and logs
-/bin/rm -rf /root/* /tmp/* /tmp/.[a-zA-Z]* /var/tmp/*
+/bin/rm -rf /tmp/* /tmp/.[a-zA-Z]* /var/tmp/*
 /bin/rm -rf /etc/*- /etc/*.bak /etc/*~ /etc/sysconfig/*~
 /bin/rm -rf /var/cache/dnf/* /var/cache/yum/* /var/log/rhsm/*
 /bin/rm -rf /var/lib/dnf/* /var/lib/yum/repos/* /var/lib/yum/yumdb/*

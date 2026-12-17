@@ -5,10 +5,18 @@ jobs:
   shellcheck:
     name: Shellcheck
     runs-on: ubuntu-latest
+    env:
+      # "stable" follows the newest ShellCheck release, so a release that adds checks can turn this
+      # job red without a line of the scripts changing. Set a tag such as v0.12.0 to hold one version.
+      SHELLCHECK_VERSION: stable
     steps:
       - uses: actions/checkout@v4
+      - name: Install ShellCheck
+        run: |
+          curl -fsSL "https://github.com/koalaman/shellcheck/releases/download/${SHELLCHECK_VERSION}/shellcheck-${SHELLCHECK_VERSION}.linux.x86_64.tar.xz" \
+            | tar -xJ -C "${RUNNER_TEMP}"
+          echo "${RUNNER_TEMP}/shellcheck-${SHELLCHECK_VERSION}" >> "${GITHUB_PATH}"
       - name: Run ShellCheck
-        uses: ludeeus/action-shellcheck@master
         # SC2181 (note): Check exit code directly with e.g. 'if ! mycmd;', not indirectly with $?.
         #   Kept, it is a house style rather than a defect.
         # SC1091 (note): Not following: [FILEPATH] was not specified as input (see shellcheck -x).
@@ -19,9 +27,36 @@ jobs:
         #   lists as plain strings and read them as "${var[@]}", which iterated only because the
         #   unquoted expansion word-split on the spaces. Those are real arrays now, expanded quoted,
         #   so the check earns its keep again and a genuine array bug added later gets caught.
+        #
+        # The unit tests in tests/ are left out of this check.
+        # The findings are printed in this step, with the lines they point at, and each one also gets
+        # an annotation on the run's summary page.
         env:
           SHELLCHECK_OPTS: -e SC2181 -e SC1091
-        # The unit tests in tests/ are left out of this check
-        with:
-          ignore_paths: tests
-          #scandir: './kickstart_source_script'
+        run: |
+          shellcheck --version
+          # Every file with a shell extension or a shell shebang, outside .git and tests/
+          mapfile -t files < <(
+            find . -path ./.git -prune -o -path ./tests -prune -o -type f -print | sort \
+              | while IFS= read -r file; do
+                  case "${file}" in
+                    *.sh|*.bash|*.ksh|*.zsh) printf '%s\n' "${file}" ;;
+                    *) head -n 1 "${file}" | grep -qE '^#!.*\b(sh|bash|dash|ksh|zsh)\b' && printf '%s\n' "${file}" ;;
+                  esac
+                done)
+          printf 'Checking %d files\n' "${#files[@]}"
+          status=0
+          shellcheck --format=tty "${files[@]}" || status=$?
+          if [ "${status}" -ne 0 ]; then
+            while IFS= read -r line; do
+              if [[ "${line}" =~ ^\./(.+):([0-9]+):([0-9]+):\ (error|warning|note|style):\ (.*)$ ]]; then
+                case "${BASH_REMATCH[4]}" in
+                  error|warning) level=${BASH_REMATCH[4]} ;;
+                  *) level=notice ;;
+                esac
+                message=${BASH_REMATCH[5]//'%'/'%25'}
+                echo "::${level} file=${BASH_REMATCH[1]},line=${BASH_REMATCH[2]},col=${BASH_REMATCH[3]},title=ShellCheck::${message}"
+              fi
+            done < <(shellcheck --format=gcc "${files[@]}")
+          fi
+          exit "${status}"

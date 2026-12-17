@@ -196,7 +196,7 @@ copy_opt_files() {
             old_file="$(basename "${file}")_$(date +%Y-%m-%d-%H-%M-%S).bak"
             mv "${target_file}" "${target_dir}/${old_file}" || log "Failed to create backup of ${target_file}" "ERROR"
         fi
-        cp -fr "${src_file}" "${target_dir}" || log "Failed to copy ${src_file} to ${target_dir}" "ERROR"
+        cp -fR "${src_file}" "${target_dir}" || log "Failed to copy ${src_file} to ${target_dir}" "ERROR"
         chown "${USERNAME}:${USERNAME}" "${target_file}" || log "Failed to change ownership of ${target_file}" "ERROR"
     done
 }

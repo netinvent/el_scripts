@@ -112,6 +112,21 @@ Settings for an access bastion, where every login reaches a server from one addr
 
 The address lists are colon separated like the others, so they hold IPv4 only. A bad value of any of these stops the run before anything is changed.
 
+### Automatic updates
+
+With `CONFIGURE_AUTOMATIC_UPDATES`, updates are installed every day between 6 and 7 am, by dnf-automatic or unattended-upgrades.
+
+| Setting | Default | For |
+|---|---|---|
+| `TYPE_OF_UPDATES` | `security` | `security` installs security updates only, `all` every update of every enabled repository, third party ones included |
+| `AUTOMATIC_REBOOT` | `false` | reboot on the schedule below, only when the installed updates need it. Logged in users are warned 5 minutes ahead, and `shutdown -c` cancels |
+| `AUTOMATIC_REBOOT_SCHEDULE` | `Sun 04:00` | when to do so, in local time, as a [systemd calendar expression](https://www.freedesktop.org/software/systemd/man/latest/systemd.time.html#Calendar%20Events), eg `*-*-* 04:00` for every night or `Sun *-*-1..7 04:00` for the first sunday of the month. Keep it away from the updates themselves |
+
+- CentOS Stream publishes no security advisories, so `security` installs nothing there. Use `all`.
+- On Debian, `security` leaves out point releases, and holds back a security update that needs a new package from the main archive. `unattended-upgrade --dry-run --debug` shows what it would install.
+- On EL, a reboot is needed after a new kernel, glibc, systemd, dbus or firmware, per `dnf needs-restarting -r`. On Debian, after a new kernel, per `/var/run/reboot-required`.
+- The reboots are run by `el_configurator_reboot.timer`, see `systemctl list-timers` and `journalctl -u el_configurator_reboot`. A run with `AUTOMATIC_REBOOT=false` takes it away.
+
 ### RHEL specific Kickstart file
 
 The kickstart file contains a python script which handles automagic partitioning and other small adjustemnts as pre script, and a machine setup script as post script, that will install additions and configure the system.  

@@ -387,7 +387,7 @@ echo "== validate_value_options =="
 
 # The defaults of the block, as the script would have them
 defaults() {
-    eval "$(sed -n '/^BRAND_NAME=/,/^CLEANUP_MODE=/p' "${SCRIPT}" | grep -E '^(SSHD_|FIREWALL_|FAIL2BAN_)[A-Z_]*=' | grep -v '^FAIL2BAN_IGNORE_IP_LIST=')"
+    eval "$(sed -n '/^BRAND_NAME=/,/^CLEANUP_MODE=/p' "${SCRIPT}" | grep -E '^(TYPE_OF_|AUTOMATIC_|SSHD_|FIREWALL_|FAIL2BAN_)[A-Z_]*=' | grep -v '^FAIL2BAN_IGNORE_IP_LIST=')"
 }
 
 # values <label> <expect 0 or 1> <NAME=value>...: sets the values over the defaults, then validates
@@ -441,6 +441,22 @@ values "an ACCEPT target, which would open everything" 1 FIREWALL_DEFAULT_ZONE_T
 values "a maxretry that is not a number" 1 FAIL2BAN_MAXRETRY=three
 values "a findtime of -1" 1 FAIL2BAN_FINDTIME=-1
 values "an empty bantime" 1 FAIL2BAN_BANTIME=
+values "all updates, and a reboot every night" 0 TYPE_OF_UPDATES=all "AUTOMATIC_REBOOT_SCHEDULE=*-*-* 03:30"
+values "a reboot on the first sunday of the month" 0 "AUTOMATIC_REBOOT_SCHEDULE=Sun *-*-1..7 04:00"
+values "a type of updates that does not exist" 1 TYPE_OF_UPDATES=critical
+values "an empty type of updates" 1 TYPE_OF_UPDATES=
+# Refused by the script itself, so whatever systemd says, or without a systemd to ask
+# shellcheck disable=SC2329
+systemd-analyze() { return 0; }
+values "an empty reboot schedule" 1 AUTOMATIC_REBOOT_SCHEDULE=
+values "a newline in the schedule, which would add a line to the timer" 1 $'AUTOMATIC_REBOOT_SCHEDULE=Sun 04:00\nPersistent=true'
+values "a % in the schedule, which systemd would expand" 1 "AUTOMATIC_REBOOT_SCHEDULE=Sun 04:00 %H"
+unset -f systemd-analyze
+if type systemd-analyze > /dev/null 2>&1; then
+    values "a schedule only systemd can tell is wrong" 1 "AUTOMATIC_REBOOT_SCHEDULE=Sun 25:00"
+else
+    echo "  skip no systemd-analyze here, a schedule only it can refuse is not tried"
+fi
 
 : > "${QUIT_TEXT}"
 ( defaults; SSHD_MAX_AUTH_TRIES=x; FAIL2BAN_MAXRETRY=y; validate_value_options ) > /dev/null

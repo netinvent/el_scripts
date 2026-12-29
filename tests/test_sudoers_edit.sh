@@ -283,6 +283,79 @@ else
 fi
 
 echo
+echo "== dpkg keeps the permissions of sudo across package updates =="
+
+# Without an override, an update of the package restores 4755 and lifts the lock of the scap profile.
+# The block is run against a stand-in binary, with dpkg-statoverride recording what it is asked for
+STATOVERRIDE_BLOCK="${WORK}/statoverride.sh"
+awk '/^if / {block=""} {block=block $0 "\n"} /^fi$/ {if (block ~ /dpkg-statoverride/) printf "%s", block; block=""}' "${SCRIPT}" \
+    | sed "s#/usr/bin/sudo#${WORK}/sudo#g" > "${STATOVERRIDE_BLOCK}"
+
+# register_sudo FLAVOR SCAP_PROFILE MODE [RC]: runs the block on a sudo of that mode, or on none at all
+# when MODE is empty. RC is what dpkg-statoverride returns. REGISTERED is what it was given
+register_sudo() {
+    rm -f "${WORK}/sudo" "${WORK}/statoverride.log"
+    if [ -n "${3}" ]; then
+        : > "${WORK}/sudo"
+        chmod "${3}" "${WORK}/sudo"
+    fi
+    LOGGED_ERRORS=0
+    # shellcheck disable=SC2034
+    FLAVOR="${1}" SCAP_PROFILE="${2}" STATOVERRIDE_RC="${4:-0}"
+    # shellcheck disable=SC2329
+    dpkg-statoverride() { echo "$*" >> "${WORK}/statoverride.log"; return "${STATOVERRIDE_RC}"; }
+    # shellcheck disable=SC1090
+    source "${STATOVERRIDE_BLOCK}"
+    REGISTERED=$(cat "${WORK}/statoverride.log" 2> /dev/null)
+}
+
+if [ ! -s "${STATOVERRIDE_BLOCK}" ]; then
+    fail "the script registers the permissions of sudo with dpkg-statoverride" "no such block found"
+else
+    owner="$(id -un) $(id -gn)"
+
+    for mode in 4110 4111; do
+        register_sudo debian anssi_bp28_high "${mode}"
+        expected="--force-statoverride-add --add ${owner} ${mode} ${WORK}/sudo"
+        if [ "${REGISTERED}" = "${expected}" ] && [ "${LOGGED_ERRORS}" -eq 0 ]; then
+            pass "a sudo of mode ${mode} is registered as it is, replacing an earlier override"
+        else
+            fail "a sudo of mode ${mode} is registered as it is" "expected [${expected}]" "got      [${REGISTERED}]"
+        fi
+    done
+
+    register_sudo debian anssi_bp28_high 4110 2
+    if [ "${LOGGED_ERRORS}" -eq 1 ]; then
+        pass "a failure to register is logged as an error"
+    else
+        fail "a failure to register is logged as an error" "errors logged: ${LOGGED_ERRORS}"
+    fi
+
+    # check_untouched NAME FLAVOR SCAP_PROFILE MODE: nothing may be registered there
+    check_untouched() {
+        register_sudo "${2}" "${3}" "${4}"
+        if [ -z "${REGISTERED}" ] && [ "${LOGGED_ERRORS}" -eq 0 ]; then
+            pass "nothing is registered ${1}"
+        else
+            fail "nothing is registered ${1}" "got [${REGISTERED}], errors logged: ${LOGGED_ERRORS}"
+        fi
+    }
+    check_untouched "on RHEL, which has no dpkg" rhel anssi_bp28_high 4110
+    check_untouched "with SCAP_PROFILE=false" debian false 4755
+    check_untouched "with an empty SCAP_PROFILE" debian "" 4755
+    check_untouched "when sudo is not installed" debian anssi_bp28_high ""
+fi
+
+# The mode ALLOW_SUDO sets has to be the one registered, or the next update would lock sudo again
+allow_at=$(grep -n '^    chmod 4111 /usr/bin/sudo' "${SCRIPT}" | head -n 1 | cut -d: -f1)
+register_at=$(grep -n '^    dpkg-statoverride .*--add' "${SCRIPT}" | head -n 1 | cut -d: -f1)
+if [ "${register_at:-0}" -gt "${allow_at:-0}" ]; then
+    pass "the permissions are registered after ALLOW_SUDO has set them"
+else
+    fail "the permissions are registered after ALLOW_SUDO has set them" "ALLOW_SUDO at ${allow_at:-missing}, registered at ${register_at:-missing}"
+fi
+
+echo
 if [ "${SKIPPED}" -gt 0 ]; then
     printf 'passed %d, failed %d, skipped %d\n' "${PASSED}" "${FAILED}" "${SKIPPED}"
 else

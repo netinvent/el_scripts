@@ -90,6 +90,7 @@ EOF
 
 # By default, ANSSI profiles disables sudo (which is a good thing, but el10 also disables root account by default, so we need at least a root account or sudo working)
 # Does only allow sudo binary, you still need a user allowed to sudo via wheel/sudo groups
+# With false, the script refuses to start when root has no password, as nobody could become root afterwards
 ALLOW_SUDO=false
 
 # Setup SELinux on Debian
@@ -2766,6 +2767,27 @@ validate_value_options() {
     return 0
 }
 
+# Refuses to start when nobody could become root once the script is done
+#
+# The enhanced and high ANSSI levels leave sudo to root alone, and refuse root over ssh. What remains
+# is su and the console, which both need a root password. Cloud images have none, neither does EL10 by
+# default. The lower levels and the CIS profiles leave sudo usable
+validate_root_access() {
+    is_enabled "${ALLOW_SUDO}" && return 0
+    case "${SCAP_PROFILE}" in
+        *anssi_bp28_enhanced|*anssi_bp28_high) ;;
+        *) return 0 ;;
+    esac
+
+    # An empty password field is no password, a leading ! or * locks it
+    case "$(getent shadow root | cut -d: -f2)" in
+        ''|'!'*|'*'*)
+            log_quit "Root has no usable password, and SCAP_PROFILE=${SCAP_PROFILE} locks sudo. Nobody could become root afterwards. Set a password with passwd root, or set ALLOW_SUDO=true. Nothing has been changed" "ERROR"
+            ;;
+    esac
+    return 0
+}
+
 setup_node_exporter_user() {
     local login_shell
 
@@ -3095,6 +3117,7 @@ load_profile
 get_kernel_arguments
 validate_boolean_options
 validate_value_options
+validate_root_access
 get_el_version
 is_virtual
 
@@ -6125,6 +6148,15 @@ if is_enabled "${ALLOW_SUDO}" && [ -n "${SCAP_PROFILE}" ] && [ "${SCAP_PROFILE}"
     fi
 else
     log "Not altering sudo behavior"
+fi
+
+# An update of the sudo package restores the mode it ships, 4755, which lifts the lock of the scap
+# profile. With an override, dpkg keeps the owner and mode that sudo has at this point.
+# Needed with ALLOW_SUDO too, as an earlier run may have registered the locked mode
+if [ "${FLAVOR}" = "debian" ] && [ -n "${SCAP_PROFILE}" ] && [ "${SCAP_PROFILE}" != false ] && [ -f /usr/bin/sudo ]; then
+    log "Keeping the permissions of /usr/bin/sudo when its package is updated"
+    dpkg-statoverride --force-statoverride-add --add "$(stat -c %U /usr/bin/sudo)" "$(stat -c %G /usr/bin/sudo)" "$(stat -c %a /usr/bin/sudo)" /usr/bin/sudo \
+        2>> "${LOG_FILE}" || log "Failed to register the permissions of /usr/bin/sudo, a sudo update will reset them" "ERROR"
 fi
 
 # Apply CIS 5.3.3 and CIS 5.3.6

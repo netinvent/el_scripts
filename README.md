@@ -191,6 +191,15 @@ This used to be three separate conventions. Twenty-six call sites tested `[ "${X
 
 Configurations holding `true` or `false` are unaffected. A configuration holding anything else was already only half working; it now either works as intended or refuses to start.
 
+## Root access after the run
+
+`anssi_bp28_high`, the default `SCAP_PROFILE`, and `anssi_bp28_enhanced` let nobody but root run `sudo`, and refuse root over ssh. That leaves `su` and the console, which both need a root password. So the script stops before it changes anything when root has no password or a locked one, as in Debian cloud images. Two ways out:
+
+- set a root password with `passwd root`
+- or set `ALLOW_SUDO=true`, which needs a user who may use `sudo`. The script does not check that there is one
+
+In a kickstart install this leaves an installed machine without any hardening. The kickstart file sets a root password from `ROOT_PASSWORD`, so that only happens if you remove it.
+
 ## Interactive shell timeout
 
 Idle interactive shells are timed out after 10 minutes, and the value is set readonly so a user cannot raise or clear it. Two files carry the same policy, because no shell reads both:
@@ -363,6 +372,8 @@ Because the decision is made by looking at the machine rather than at the releas
 `oscap` skips every rule about a package that is not installed when it starts, even if a rule installs that package later in the same run. So `auditd`, `libpam-pwquality`, `logrotate`, `rsyslog` and `chrony` are installed first. Without them, a fresh Debian 13 missed 67 rules of `anssi_bp28_high`, among them all the `auditd` ones and the password quality.
 
 The rule that schedules the `aide` check, `aide_periodic_checking_systemd_timer`, is skipped on Debian. It writes a service of its own that runs `/usr/sbin/aide --check`, but Debian installs `/usr/bin/aide` and builds it without a default configuration file, so that service would fail at every boot. For Ubuntu, OpenSCAP enables the distribution's `dailyaidecheck.timer` instead. Debian ships the same timer, so the script enables it. The results go to `/var/log/aide/aide.log`. Debian only mails them to root when `s-nail` is installed and a mail server listens on localhost.
+
+The profile also locks `/usr/bin/sudo` to mode 4110, so only root can run it, but an update of the `sudo` package would restore 4755 and lift that lock. The script registers the owner and mode of `sudo` with `dpkg-statoverride`, so that updates keep them, both when it is locked and when `ALLOW_SUDO=true` reopened it. To change the mode by hand later, run `dpkg-statoverride --remove /usr/bin/sudo` first, or the next update brings the registered one back.
 
 Debian 11 is refused outright rather than half supported. Its SCAP content carries only the older `anssi_np_nt28_*` profile names and no `anssi_bp28_*` at all, so the shipped `SCAP_PROFILE=anssi_bp28_high` has nothing to match there and `oscap` fails. The script now stops with that reason instead of accepting the release and failing later. If you ever need bullseye, `anssi_np_nt28_high` is the nearest equivalent, but nothing else in the script is tested on it.
 

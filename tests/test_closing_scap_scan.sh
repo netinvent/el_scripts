@@ -155,6 +155,22 @@ else
     fail "it writes a report to look at" "$(cat "${CALLS}")"
 fi
 
+# Without this the closing scan counts a rule the remediating pass left out on purpose as failed
+SCAP_SKIP_RULES=(--skip-rule some_rule)
+run 900 40 60 2
+if grep -q -- '--skip-rule some_rule' "${CALLS}"; then
+    pass "it leaves out the same rules as the remediating pass"
+else
+    fail "it leaves out the same rules as the remediating pass" "$(cat "${CALLS}")"
+fi
+SCAP_SKIP_RULES=()
+run 900 40 60 2
+if grep -q -- '--profile anssi_bp28_high --report' "${CALLS}"; then
+    pass "with none left out, oscap gets no empty argument"
+else
+    fail "with none left out, oscap gets no empty argument" "$(cat "${CALLS}")"
+fi
+
 echo
 echo "== deliberate deviations are not treated as failures =="
 

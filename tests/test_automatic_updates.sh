@@ -56,9 +56,11 @@ fi
 
 # Everything these write goes under WORK
 sed -i -e "s#/etc/apt/#${WORK}/etc/apt/#g" -e "s#/etc/systemd/#${WORK}/etc/systemd/#g" \
-    -e "s#/usr/local/bin/#${WORK}/usr/local/bin/#g" -e "s#/var/run/#${WORK}/var/run/#g" "${HELPERS}"
+    -e "s#/usr/local/bin/#${WORK}/usr/local/bin/#g" -e "s#/var/run/#${WORK}/var/run/#g" \
+    -e "s#/sys/class/#${WORK}/sys/class/#g" -e "s#/dev/#${WORK}/dev/#g" -e "s#${WORK}/dev/null#/dev/null#g" "${HELPERS}"
 sed -i -e "s#/etc/apt/#${WORK}/etc/apt/#g" "${BLOCK}"
-mkdir -p "${BIN}" "${WORK}/etc/apt/apt.conf.d" "${WORK}/etc/systemd/system" "${WORK}/usr/local/bin" "${WORK}/var/run"
+mkdir -p "${BIN}" "${WORK}/etc/apt/apt.conf.d" "${WORK}/etc/systemd/system" "${WORK}/usr/local/bin" "${WORK}/var/run" \
+    "${WORK}/sys/class/tty/console" "${WORK}/dev/pts"
 
 APT_FILE="${WORK}/etc/apt/apt.conf.d/52el_configurator"
 REBOOT_SCRIPT="${WORK}/usr/local/bin/el_configurator_reboot.sh"
@@ -309,6 +311,7 @@ BASH_BIN=$(command -v bash)
 cat > "${BIN}/shutdown" << EOF
 #!${BASH_BIN}
 echo "shutdown \$*" >> "\${CALLS}"
+exit "\${SHUTDOWN_RC:-0}"
 EOF
 # LC_ALL is recorded, because the answers below are only in English under LC_ALL=C
 cat > "${WORK}/dnf_stub" << EOF
@@ -317,9 +320,18 @@ echo "dnf \$* LC_ALL=\${LC_ALL}" >> "\${CALLS}"
 printf '%s\n' "\${DNF_SAYS}"
 exit "\${DNF_RC}"
 EOF
-chmod +x "${BIN}/shutdown" "${WORK}/dnf_stub"
+cat > "${BIN}/systemctl" << EOF
+#!${BASH_BIN}
+echo "systemd 257 (257.9)"
+echo "+PAM +AUDIT \${UTMP:-+UTMP} +SYSVINIT"
+EOF
+chmod +x "${BIN}/shutdown" "${BIN}/systemctl" "${WORK}/dnf_stub"
+# What the script needs to write its warnings
+for tool in date tee timeout; do
+    ln -s "$(command -v "${tool}")" "${BIN}/${tool}"
+done
 
-# Nothing but the stubs in PATH, so that a dnf or a shutdown of this machine is never run
+# Nothing but the stubs and these tools in PATH, so that a dnf or a shutdown of this machine is never run
 run_reboot_script() { reset; OUT=$(PATH="${BIN}" "${BASH_BIN}" "${REBOOT_SCRIPT}" 2>&1); RC=$?; }
 
 cp "${WORK}/dnf_stub" "${BIN}/dnf"
@@ -370,6 +382,87 @@ if [ "${RC}" -eq 0 ] && grep -q '^shutdown -r +5 ' "${CALLS}"; then
     pass "Debian: a reboot with it"
 else
     fail "Debian: a reboot with it" "rc=${RC} ${OUT}" "$(cat "${CALLS}")"
+fi
+
+echo
+echo "== the warning reaches the consoles and the ssh sessions =="
+
+# Plain files stand in for the terminals, under WORK like everything else
+DEV="${WORK}/dev"
+ACTIVE="${WORK}/sys/class/tty/console/active"
+reset_terminals() {
+    rm -f "${DEV}"/tty* "${DEV}"/pts/*
+    : | tee "${DEV}/tty0" "${DEV}/tty1" "${DEV}/ttyS0" "${DEV}/ttyS1" "${DEV}/pts/0" "${DEV}/pts/12" "${DEV}/pts/ptmx"
+    echo "tty0 ttyS0" > "${ACTIVE}"
+}
+# warned <label> <terminal>...: exactly these terminals have to show the warning, once each
+warned() {
+    local label="${1}" got
+    shift
+    got=$(cd "${DEV}" && grep -c 'reboots in 5 minutes, at [0-9][0-9]:[0-9][0-9], .*shutdown -c cancels' tty* pts/* 2> /dev/null | grep -v ':0$' | tr '\n' ' ')
+    if [ "${got}" = "$(printf '%s:1 ' "$@")" ]; then
+        pass "${label}"
+    else
+        fail "${label}" "expected [$(printf '%s:1 ' "$@")]" "got      [${got}]" "rc=${RC} ${OUT}"
+    fi
+}
+
+reset_terminals
+export UTMP=-UTMP
+run_reboot_script
+warned "without utmp: the screen, the serial console and every ssh session" tty0 ttyS0 pts/0 pts/12
+if [ "${RC}" -eq 0 ] && [ "${OUT}" = "Rebooting in 5 minutes to complete the installed updates" ]; then
+    pass "the script succeeds, and only logs that it reboots"
+else
+    fail "the script succeeds, and only logs that it reboots" "rc=${RC} ${OUT}"
+fi
+
+reset_terminals
+UTMP=+UTMP
+run_reboot_script
+warned "with utmp: the consoles only, as shutdown reaches the ssh sessions" tty0 ttyS0
+
+reset_terminals
+rm -f "${ACTIVE}"
+run_reboot_script
+warned "the screen, even when the kernel lists no console" tty0
+
+reset_terminals
+echo "ttyS1" > "${ACTIVE}"
+run_reboot_script
+warned "the screen, even when the kernel only uses a serial console" tty0 ttyS1
+
+reset_terminals
+rm -f "${DEV}/tty0"
+run_reboot_script
+warned "a machine without a screen, which must not get a file of that name" ttyS0
+
+# Nobody reads this pipe, so writing to it blocks, as on a terminal paused with ctrl-s
+reset_terminals
+UTMP=-UTMP
+rm -f "${DEV}/ttyS0"
+mkfifo "${DEV}/ttyS0"
+run_reboot_script
+rm -f "${DEV}/ttyS0"
+warned "a paused terminal does not keep the others from being warned" tty0 pts/0 pts/12
+
+reset_terminals
+export SHUTDOWN_RC=1
+run_reboot_script
+SHUTDOWN_RC=0
+if [ "${RC}" -ne 0 ] && [ ! -s "${DEV}/tty0" ] && [ ! -s "${DEV}/pts/0" ]; then
+    pass "no warning when shutdown fails, and the service fails"
+else
+    fail "no warning when shutdown fails, and the service fails" "rc=${RC} ${OUT}"
+fi
+
+reset_terminals
+rm -f "${WORK}/var/run/reboot-required"
+run_reboot_script
+if [ "${RC}" -eq 0 ] && [ ! -s "${DEV}/tty0" ] && [ ! -s "${DEV}/pts/0" ]; then
+    pass "no warning when no reboot is needed"
+else
+    fail "no warning when no reboot is needed" "rc=${RC} ${OUT}"
 fi
 
 echo

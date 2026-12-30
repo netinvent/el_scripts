@@ -120,7 +120,7 @@ With `CONFIGURE_AUTOMATIC_UPDATES`, updates are installed every day between 6 an
 |---|---|---|
 | `TYPE_OF_UPDATES` | `security` | `security` installs security updates only, `all` every update of every enabled repository, third party ones included |
 | `AUTOMATIC_REBOOT` | `false` | reboot on the schedule below, only when the installed updates need it. A warning shows on the consoles and in ssh sessions 5 minutes ahead, and `shutdown -c` cancels |
-| `AUTOMATIC_REBOOT_SCHEDULE` | `Sun 04:00` | when to do so, in local time, as a [systemd calendar expression](https://www.freedesktop.org/software/systemd/man/latest/systemd.time.html#Calendar%20Events), eg `*-*-* 04:00` for every night or `Sun *-*-1..7 04:00` for the first sunday of the month. Keep it away from the updates themselves |
+| `AUTOMATIC_REBOOT_SCHEDULE` | `"*-*-* 04:00"` | when to do so, in local time, as a [systemd calendar expression](https://www.freedesktop.org/software/systemd/man/latest/systemd.time.html#Calendar%20Events), eg `*-*-* 04:00` for every night or `Sun *-*-1..7 04:00` for the first sunday of the month. Keep it away from the updates themselves |
 
 - CentOS Stream publishes no security advisories, so `security` installs nothing there. Use `all`.
 - On Debian, `security` leaves out point releases, and holds back a security update that needs a new package from the main archive. `unattended-upgrade --dry-run --debug` shows what it would install.

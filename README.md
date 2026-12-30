@@ -321,6 +321,14 @@ Verification scan: 900 passed, 40 failed, 60 neither. Report at /root/openscap_r
 
 Compare that line between runs rather than reading its value. The number moving after a change to this script is the signal; the value on its own means little, since several of the deviations are intentional.
 
+## aide database
+
+The profile installs `aide`, whose daily check reports every file that differs from its database. The profile builds that database during the remediating pass, near the start of the script, so the check would report what the script changed afterwards, every day. So the script builds the database a second time, as its very last step. If that fails, the first one stays in place and the run ends as a failure.
+
+- **A rerun replaces the database too.** Read the last `aide` report before running the script on a machine in service: whatever changed until then is accepted as normal.
+- **Installed updates show up in the report.** The check lists the files of every installed update until the database is replaced, with `aideinit -y -f` on Debian, or `aide --init` and then `cp -p /var/lib/aide/aide.db.new.gz /var/lib/aide/aide.db.gz` on EL.
+- Without a `SCAP_PROFILE`, or without a database at the default place, `aide` is left alone.
+
 ## Temporary swap for the OpenSCAP run
 
 Several rules in `anssi_bp28_high` walk the whole filesystem — their OVAL objects carry `recurse_direction="down"` with `max_depth="-1"` — and hold the result in memory. On a 4 GB machine that is enough to have `oscap` killed partway through remediation:

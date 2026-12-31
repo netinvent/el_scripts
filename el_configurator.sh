@@ -6183,7 +6183,8 @@ set_conf_value /etc/login.defs "PASS_MIN_DAYS" "0" " "
 
 if is_enabled "${ALLOW_SUDO}" && [ -n "${SCAP_PROFILE}" ] && [ "${SCAP_PROFILE}" != false ]; then
     log "Allowing sudo command regardless of scap profile ${SCAP_PROFILE} which disallows it"
-    # Patch sudoers file since noexec is set by default, which prevents sudo
+    # Patch sudoers file, since the profile sets noexec, which prevents what sudo runs from running other
+    # programs, and requiretty, which refuses sudo without a terminal: cron, ssh host sudo, ansible pipelining
     if [ "${FLAVOR}" = "rhel" ]; then
         dnf install -y sudo 2>> "${LOG_FILE}" || log "Failed to install sudo" "ERROR"
     elif [ "${FLAVOR}" = "debian" ]; then
@@ -6196,23 +6197,30 @@ if is_enabled "${ALLOW_SUDO}" && [ -n "${SCAP_PROFILE}" ] && [ "${SCAP_PROFILE}"
     # 4111 is the mode RHEL 8 to 10 ship: executable by everyone, readable by nobody. The 4755 this
     # replaces also granted read to group and other, which nothing here needs, and left a permanent
     # "rpm -V sudo" mismatch on top of it.
-    log "Restoring execute permission on /usr/bin/sudo, and disabling noexec in sudoers"
+    log "Restoring execute permission on /usr/bin/sudo, and disabling noexec and requiretty in sudoers"
     chmod 4111 /usr/bin/sudo 2>> "${LOG_FILE}" || log "Failed to chmod /usr/bin/sudo" "ERROR"
     if sudoers_begin_edit; then
-        sed -i 's/^Defaults noexec/#Defaults noexec/g' "${SUDOERS_EDIT_FILE}" 2>> "${LOG_FILE}" || log "Failed to sed the sudoers copy" "ERROR"
+        sed -i -e 's/^Defaults noexec/#Defaults noexec/g' -e 's/^Defaults requiretty/#Defaults requiretty/g' "${SUDOERS_EDIT_FILE}" 2>> "${LOG_FILE}" || log "Failed to sed the sudoers copy" "ERROR"
         sudoers_commit_edit
     fi
 else
     log "Not altering sudo behavior"
 fi
 
-# An update of the sudo package restores the mode it ships, 4755, which lifts the lock of the scap
-# profile. With an override, dpkg keeps the owner and mode that sudo has at this point.
+# An update of the sudo package restores the mode it ships, 4755 on Debian and 4111 on EL, which lifts
+# the lock of the scap profile. These keep the owner and mode that sudo has at this point.
 # Needed with ALLOW_SUDO too, as an earlier run may have registered the locked mode
-if [ "${FLAVOR}" = "debian" ] && [ -n "${SCAP_PROFILE}" ] && [ "${SCAP_PROFILE}" != false ] && [ -f /usr/bin/sudo ]; then
+if [ -n "${SCAP_PROFILE}" ] && [ "${SCAP_PROFILE}" != false ] && [ -f /usr/bin/sudo ]; then
     log "Keeping the permissions of /usr/bin/sudo when its package is updated"
-    dpkg-statoverride --force-statoverride-add --add "$(stat -c %U /usr/bin/sudo)" "$(stat -c %G /usr/bin/sudo)" "$(stat -c %a /usr/bin/sudo)" /usr/bin/sudo \
-        2>> "${LOG_FILE}" || log "Failed to register the permissions of /usr/bin/sudo, a sudo update will reset them" "ERROR"
+    if [ "${FLAVOR}" = "debian" ]; then
+        dpkg-statoverride --force-statoverride-add --add "$(stat -c %U /usr/bin/sudo)" "$(stat -c %G /usr/bin/sudo)" "$(stat -c %a /usr/bin/sudo)" /usr/bin/sudo \
+            2>> "${LOG_FILE}" || log "Failed to register the permissions of /usr/bin/sudo, a sudo update will reset them" "ERROR"
+    elif [ "${FLAVOR}" = "rhel" ]; then
+        # RPM has no such override. systemd applies this line at boot, and right after an update of sudo,
+        # because that package installs a file in /usr/lib/tmpfiles.d
+        echo "z /usr/bin/sudo $(stat -c '%a %U %G' /usr/bin/sudo) - -" > /etc/tmpfiles.d/el_configurator-sudo.conf 2>> "${LOG_FILE}" \
+            || log "Failed to register the permissions of /usr/bin/sudo, a sudo update will reset them" "ERROR"
+    fi
 fi
 
 # Apply CIS 5.3.3 and CIS 5.3.6

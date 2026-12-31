@@ -90,7 +90,8 @@ EOF
 
 # By default, ANSSI profiles disables sudo (which is a good thing, but el10 also disables root account by default, so we need at least a root account or sudo working)
 # Does only allow sudo binary, you still need a user allowed to sudo via wheel/sudo groups
-# With false, the script refuses to start when root has no password, as nobody could become root afterwards
+# When root has no password, the script refuses to start with false, or with true and no user who may use sudo, as
+# nobody could become root afterwards
 ALLOW_SUDO=false
 
 # Setup SELinux on Debian
@@ -2785,24 +2786,58 @@ validate_value_options() {
     return 0
 }
 
+# Tells whether an account has a password it can log in with
+has_usable_password() {
+    # An empty password field is no password, a leading ! or * locks it
+    case "$(getent shadow "${1}" | cut -d: -f2)" in
+        ''|'!'*|'*'*) return 1 ;;
+    esac
+    return 0
+}
+
+# Tells whether anybody but root can open a root shell with sudo
+#
+# getent does not list domain users as a rule, so those only count when one of them started this script
+has_sudo_user() {
+    local user uid shell
+
+    if [ -n "${SUDO_USER}" ] && [ "${SUDO_USER}" != root ]; then
+        return 0
+    fi
+    while IFS=: read -r user _ uid _ _ _ shell; do
+        [ "${uid}" = 0 ] && continue
+        case "${shell}" in
+            */nologin|*/false) continue ;;
+        esac
+        # With a command, sudo -l returns 0 only when that user may run it as root
+        sudo -n -l -U "${user}" /bin/bash > /dev/null 2>&1 < /dev/null || continue
+        # sudo asks for the password of the user, unless told not to
+        if has_usable_password "${user}" \
+            || LC_ALL=C sudo -n -l -U "${user}" 2> /dev/null < /dev/null | grep -qE 'NOPASSWD: ([A-Z_]+: )*ALL'; then
+            return 0
+        fi
+    done < <(getent passwd)
+    return 1
+}
+
 # Refuses to start when nobody could become root once the script is done
 #
 # The enhanced and high ANSSI levels leave sudo to root alone, and refuse root over ssh. What remains
 # is su and the console, which both need a root password. Cloud images have none, neither does EL10 by
-# default. The lower levels and the CIS profiles leave sudo usable
+# default. ALLOW_SUDO=true leaves sudo as another way, as long as somebody may use it. The lower levels
+# and the CIS profiles leave sudo usable
 validate_root_access() {
-    is_enabled "${ALLOW_SUDO}" && return 0
     case "${SCAP_PROFILE}" in
         *anssi_bp28_enhanced|*anssi_bp28_high) ;;
         *) return 0 ;;
     esac
+    has_usable_password root && return 0
 
-    # An empty password field is no password, a leading ! or * locks it
-    case "$(getent shadow root | cut -d: -f2)" in
-        ''|'!'*|'*'*)
-            log_quit "Root has no usable password, and SCAP_PROFILE=${SCAP_PROFILE} locks sudo. Nobody could become root afterwards. Set a password with passwd root, or set ALLOW_SUDO=true. Nothing has been changed" "ERROR"
-            ;;
-    esac
+    if ! is_enabled "${ALLOW_SUDO}"; then
+        log_quit "Root has no usable password, and SCAP_PROFILE=${SCAP_PROFILE} locks sudo. Nobody could become root afterwards. Set a password with passwd root, or set ALLOW_SUDO=true. Nothing has been changed" "ERROR"
+    elif ! has_sudo_user; then
+        log_quit "Root has no usable password, and no user was found who may open a root shell with sudo. SCAP_PROFILE=${SCAP_PROFILE} refuses root over ssh, so nobody could become root afterwards. Set a password with passwd root, or start this script with sudo from the user who will administer this machine. Nothing has been changed" "ERROR"
+    fi
     return 0
 }
 

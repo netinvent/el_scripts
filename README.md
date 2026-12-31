@@ -196,7 +196,9 @@ Configurations holding `true` or `false` are unaffected. A configuration holding
 `anssi_bp28_high`, the default `SCAP_PROFILE`, and `anssi_bp28_enhanced` let nobody but root run `sudo`, and refuse root over ssh. That leaves `su` and the console, which both need a root password. So the script stops before it changes anything when root has no password or a locked one, as in Debian cloud images. Two ways out:
 
 - set a root password with `passwd root`
-- or set `ALLOW_SUDO=true`, which needs a user who may use `sudo`. The script does not check that there is one
+- or set `ALLOW_SUDO=true`, which needs a user who may open a root shell with `sudo`, and who has a password or a `NOPASSWD: ALL` rule. The script stops when it finds none
+
+That search needs `sudo` to be installed already, and only covers the accounts `getent passwd` lists, which usually leaves out domain users. When only those may use `sudo`, start the script with `sudo` from one of them: whoever starts it that way counts. A user who may only run some commands does not count.
 
 In a kickstart install this leaves an installed machine without any hardening. The kickstart file sets a root password from `ROOT_PASSWORD`, so that only happens if you remove it.
 

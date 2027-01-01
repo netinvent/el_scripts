@@ -12,6 +12,7 @@ Breaking changes:
 Main new features:
 - Script now accepts a profile file that will be copied to `/etc/el_configurator/NAME.profile`
 - `TYPE_OF_UPDATES` chooses between security and all updates, `AUTOMATIC_REBOOT` and `AUTOMATIC_REBOOT_SCHEDULE` reboot when updates need it
+- Fedora support with the `--fedora` switch, with the CIS profiles of OpenSCAP
 - Added unit testing
 
 For all other changes, please read the git changelog.

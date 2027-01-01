@@ -10,6 +10,7 @@ This script collection is designed to work on:
 - Redhat / AlmaLinux / RockyLinux / CentOS and other EL8, EL9 or EL10 clones
 - Debian 12 & 13
 - Minimal ubuntu support
+- Fedora with the `--fedora` switch, where OpenSCAP has CIS but no ANSSI profiles
 
 
 ### Enterprise Linux configurator script
@@ -127,6 +128,29 @@ With `CONFIGURE_AUTOMATIC_UPDATES`, updates are installed every day between 6 an
 - On EL, a reboot is needed after a new kernel, glibc, systemd, dbus or firmware, per `dnf needs-restarting -r`. On Debian, after a new kernel, per `/var/run/reboot-required`.
 - The reboots are run by `el_configurator_reboot.timer`, see `systemctl list-timers` and `journalctl -u el_configurator_reboot`. A run with `AUTOMATIC_REBOOT=false` takes it away.
 
+### Fedora
+
+Start the script with `--fedora`, or the one liner with `| bash -s -- --fedora`. Without that switch, it stops on Fedora.
+
+Fedora is then taken for the EL release after the newest supported one, EL11 at the moment, except that:
+
+- OpenSCAP has no ANSSI profile for Fedora, so the default `SCAP_PROFILE` is ignored and OpenSCAP does not run. Set a CIS profile to run it, see below
+- neither EPEL nor CRB is set up, Fedora's own repositories have those packages
+- automatic updates come from `dnf5-plugin-automatic`, and `dnf needs-restarting` from `dnf5-plugins`
+- `cronie` is installed when `CONFIGURE_NODE_EXPORTER` is on, as the cloud image has no cron and the metrics need it
+- the default firewalld zone becomes `public`, as on EL, when it is `FedoraWorkstation` or `FedoraServer`. The first one opens every port from 1025 up, which `FIREWALL_DEFAULT_ZONE_TARGET` alone would not close
+
+These CIS profiles exist for Fedora. OpenSCAP calls them drafts, based on the CIS benchmark for Fedora 40:
+
+| `SCAP_PROFILE` | For |
+|---|---|
+| `cis_server_l1` | servers without a desktop, level 1. Turns Wi-Fi off |
+| `cis` | servers without a desktop, level 2. Also removes the `NOPASSWD` rules of `sudo` |
+| `cis_workstation_l1` | desktops, level 1 |
+| `cis_workstation_l2` | desktops, level 2. Also removes the `NOPASSWD` rules of `sudo` |
+
+They all remove packages such as `dnsmasq`, `httpd`, `rsync` and `samba`, and whatever depends on them. On Fedora Workstation 44, that includes GNOME Boxes and the networking of libvirt.
+
 ### RHEL specific Kickstart file
 
 The kickstart file contains a python script which handles automagic partitioning and other small adjustemnts as pre script, and a machine setup script as post script, that will install additions and configure the system.  
@@ -199,6 +223,8 @@ Configurations holding `true` or `false` are unaffected. A configuration holding
 - or set `ALLOW_SUDO=true`, which needs a user who may open a root shell with `sudo`, and who has a password or a `NOPASSWD: ALL` rule. The script stops when it finds none
 
 That search needs `sudo` to be installed already, and only covers the accounts `getent passwd` lists, which usually leaves out domain users. When only those may use `sudo`, start the script with `sudo` from one of them: whoever starts it that way counts. A user who may only run some commands does not count.
+
+The CIS profiles leave `sudo` usable, but refuse root over ssh and close `su` for everybody. That leaves `sudo`, and the console with the root password. Level 2 (`cis`, `cis_workstation_l2`, `cis_level2_*` on Debian) also removes the `NOPASSWD` rules, so a user without a password, as in cloud images, loses `sudo` too. The script stops when neither way would remain, and logs a notice when only the console does. `ALLOW_SUDO` does not change that.
 
 In a kickstart install this leaves an installed machine without any hardening. The kickstart file sets a root password from `ROOT_PASSWORD`, so that only happens if you remove it.
 

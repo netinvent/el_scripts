@@ -7,6 +7,8 @@
 # notice before it changes anything, and must not stop where a way to become root remains. ALLOW_SUDO=true
 # is such a way only when somebody may use sudo.
 #
+# The CIS profiles leave sudo usable, but close su, and their level 2 removes the NOPASSWD rules.
+#
 # Usage: tests/test_root_access.sh [path/to/el_configurator.sh]
 
 SCRIPT="${1:-$(dirname "${0}")/../el_configurator.sh}"
@@ -18,7 +20,8 @@ fi
 
 HELPERS=$(mktemp)
 QUIT_TEXT=$(mktemp)
-trap 'rm -f "${HELPERS}" "${QUIT_TEXT}"' EXIT
+LOG_TEXT=$(mktemp)
+trap 'rm -f "${HELPERS}" "${QUIT_TEXT}" "${LOG_TEXT}"' EXIT
 
 for fn in is_enabled has_usable_password has_sudo_user validate_root_access; do
     if ! grep -q "^${fn}() {" "${SCRIPT}"; then
@@ -34,6 +37,9 @@ log_quit() {
     printf '%s\n' "${1}" > "${QUIT_TEXT}"
     exit 1
 }
+
+# shellcheck disable=SC2329
+log() { printf '%s %s\n' "${2:-INFO}" "${1}" >> "${LOG_TEXT}"; }
 
 # shellcheck disable=SC1090
 source "${HELPERS}"
@@ -57,14 +63,16 @@ access() {
     # shellcheck disable=SC2034,SC2329
     (
         SCAP_PROFILE="${4}" ALLOW_SUDO="${5}" SUDO_USER="${STARTED_BY}"
+        # Returns 2 for an unknown name, as the real one
         getent() {
-            local name uid shell password
-            [ "${1}" = passwd ] && echo "root:x:0:0:root:/root:/bin/bash"
-            [ "$*" = "shadow root" ] && printf 'root:%s:20000:0:99999:7:::\n' "${field}"
+            local name uid shell password rc=2
+            [ "${1}" = passwd ] && { rc=0; echo "root:x:0:0:root:/root:/bin/bash"; }
+            [ "$*" = "shadow root" ] && { rc=0; printf 'root:%s:20000:0:99999:7:::\n' "${field}"; }
             while IFS=: read -r name uid shell password _; do
                 [ "${1}" = passwd ] && echo "${name}:x:${uid}:${uid}::/home/${name}:${shell}"
-                [ "$*" = "shadow ${name}" ] && echo "${name}:${password}:20000:0:99999:7:::"
+                [ "$*" = "shadow ${name}" ] && { rc=0; echo "${name}:${password}:20000:0:99999:7:::"; }
             done < <(printf '%s\n' "${ACCOUNTS[@]}")
+            return "${rc}"
         }
         # Asked as sudo -n -l -U USER [COMMAND]
         sudo() {
@@ -109,7 +117,6 @@ access "the enhanced level locks sudo too" stops '*' anssi_bp28_enhanced false
 access "a profile given by its full id" stops '*' xccdf_org.ssgproject.content_profile_anssi_bp28_high false
 access "the intermediary level leaves sudo usable" starts '*' anssi_bp28_intermediary false
 access "the minimal level leaves sudo usable" starts '*' anssi_bp28_minimal false
-access "a CIS profile leaves sudo usable" starts '*' cis_level2_server false
 access "SCAP_PROFILE=false" starts '*' false false
 access "an empty SCAP_PROFILE" starts '*' '' false
 
@@ -146,6 +153,49 @@ access "root started the script with sudo" stops '*' anssi_bp28_high true
 STARTED_BY=""
 
 echo
+echo "== CIS profiles: sudo stays, root over ssh and su go =="
+# cis_with <label> <stops or starts> <password field of root> <SCAP_PROFILE> <password field of the user> <what sudo allows>
+cis_with() {
+    ACCOUNTS=("daemon:2:/usr/sbin/nologin:*:" "someone:1000:/bin/bash:${5}:${6}")
+    access "${1}" "${2}" "${3}" "${4}" false
+}
+cis_with "a user with a password, who may run everything" starts '*' cis "${HASH}" "(ALL) ALL"
+cis_with "a user who may not use sudo" stops '*' cis_server_l1 "${HASH}" ""
+# Level 1 leaves the NOPASSWD rules, level 2 takes them away, and with them the only way in for a cloud image
+for profile in cis_server_l1 cis_workstation_l1 cis_level1_server cis_level1_workstation; do
+    cis_with "${profile}: NOPASSWD without a password" starts '*' "${profile}" '!' "(ALL) NOPASSWD: ALL"
+done
+for profile in cis cis_workstation_l2 cis_level2_server cis_level2_workstation xccdf_org.ssgproject.content_profile_cis; do
+    cis_with "${profile}: NOPASSWD without a password" stops '*' "${profile}" '!' "(ALL) NOPASSWD: ALL"
+done
+if grep -q 'NOPASSWD' "${QUIT_TEXT}" && grep -q 'passwd root' "${QUIT_TEXT}" && ! grep -q 'ALLOW_SUDO' "${QUIT_TEXT}"; then
+    pass "the message names what goes and what to do, and not ALLOW_SUDO, which would not help"
+else
+    fail "the message names what goes and what to do, and not ALLOW_SUDO, which would not help" "$(cat "${QUIT_TEXT}")"
+fi
+STARTED_BY=someone
+cis_with "the user who started the script has NOPASSWD and no password, level 2" stops '*' cis '!' "(ALL) NOPASSWD: ALL"
+cis_with "the same with level 1" starts '*' cis_server_l1 '!' "(ALL) NOPASSWD: ALL"
+STARTED_BY=jane@example.org
+cis_with "a domain user started the script, whose password is kept elsewhere" starts '*' cis '!' ""
+STARTED_BY=""
+: > "${LOG_TEXT}"
+cis_with "root has a password, nobody may use sudo" starts "${HASH}" cis "${HASH}" ""
+if grep -q '^NOTICE .*Only the console' "${LOG_TEXT}"; then
+    pass "and the log says that only the console is left"
+else
+    fail "and the log says that only the console is left" "$(cat "${LOG_TEXT}")"
+fi
+: > "${LOG_TEXT}"
+cis_with "both ways are there" starts "${HASH}" cis "${HASH}" "(ALL) ALL"
+if [ ! -s "${LOG_TEXT}" ]; then
+    pass "and there is nothing to log"
+else
+    fail "and there is nothing to log" "$(cat "${LOG_TEXT}")"
+fi
+ACCOUNTS=()
+
+echo
 echo "== the message and the wiring =="
 access "a last stop, for its message" stops '*' anssi_bp28_high false
 if grep -q 'passwd root' "${QUIT_TEXT}" && grep -q 'ALLOW_SUDO=true' "${QUIT_TEXT}"; then
@@ -160,9 +210,10 @@ else
     fail "that message does not advise what is already set" "$(cat "${QUIT_TEXT}")"
 fi
 
-# check_internet comes right before the system update, the first thing that changes the machine
-entry=$(sed -n '/^## Script entry point/,/^check_internet$/p' "${SCRIPT}" | grep -E '^(get_kernel_arguments|validate_boolean_options|validate_root_access|check_internet)$' | tr '\n' ' ')
-if [ "${entry}" = "get_kernel_arguments validate_boolean_options validate_root_access check_internet " ]; then
+# check_internet comes right before the system update, the first thing that changes the machine. get_el_version
+# turns an ANSSI SCAP_PROFILE off on Fedora, where nothing locks sudo then
+entry=$(sed -n '/^## Script entry point/,/^check_internet$/p' "${SCRIPT}" | grep -E '^(get_kernel_arguments|validate_boolean_options|get_el_version|validate_root_access|check_internet)$' | tr '\n' ' ')
+if [ "${entry}" = "get_kernel_arguments validate_boolean_options get_el_version validate_root_access check_internet " ]; then
     pass "it runs once the settings are known, and before anything is changed"
 else
     fail "it runs once the settings are known, and before anything is changed" "order: ${entry}"

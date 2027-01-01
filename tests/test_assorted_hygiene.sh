@@ -91,7 +91,7 @@ fi
 
 # EL9 unified both firmwares on /boot/grub2/grub.cfg and left a configfile stub in the ESP, so
 # writing a full configuration there would clobber the stub. Only EL8 UEFI needs the ESP path.
-if has 'grub2-mkconfig -o "\$\{grub_cfg\}"'; then
+if has 'grub2-mkconfig .*-o "\$\{grub_cfg\}"'; then
     pass "the grub configuration path is resolved rather than hardcoded"
 else
     fail "the grub configuration path is resolved rather than hardcoded" "$(show 'grub2-mkconfig')"

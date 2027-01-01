@@ -6492,10 +6492,10 @@ else
 fi
 echo "${REMOTE_LOGIN_BANNER}" > /etc/motd 2>> "${LOG_FILE}" || log "Failed to create /etc/motd" "ERROR"
 echo "${MOTD_MSG}" >> /etc/motd 2>> "${LOG_FILE}" || log "Failed to add cow to /etc/motd" "ERROR"
-if ! mkdir_if_not_exists "/etc/el_configurator"; then
-    log "Failed to create /etc/el_configurator" "ERROR"
+if ! mkdir_if_not_exists "/var/el_configurator"; then
+    log "Failed to create /var/el_configurator" "ERROR"
 fi
-echo "${ELCONF_STATUS}" > /etc/el_configurator/state 2>> "${LOG_FILE}" || log "Failed to write status to /etc/el_configurator/state" "ERROR"
+echo "${ELCONF_STATUS}" > /var/el_configurator/state 2>> "${LOG_FILE}" || log "Failed to write status to /var/el_configurator/state" "ERROR"
 
 # Cleanup. The kickstart file itself is already handled by inst.nosave=all_ks, this is belt and
 # braces for the case where it is not. cleanup_system also syncs everything to disk on the way out
@@ -6503,7 +6503,7 @@ cleanup_system "${CLEANUP_MODE}"
 
 # After the cleanup, since everything above changes files that aide watches
 if ! rebuild_aide_database; then
-    echo "___EL POST SCRIPT: FAILURE___" > /etc/el_configurator/state 2>> "${LOG_FILE}"
+    echo "___EL POST SCRIPT: FAILURE___" > /var/el_configurator/state 2>> "${LOG_FILE}"
 fi
 
 log "Finished at $(date) with state ${POST_INSTALL_SCRIPT_GOOD}"

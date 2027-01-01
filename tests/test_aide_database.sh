@@ -136,7 +136,7 @@ else
 fi
 
 # The state file is written before the cleanup, so a failure here has to correct it
-sed -n '/^if ! rebuild_aide_database; then$/,/^fi$/p' "${SCRIPT}" | sed "s#/etc/el_configurator#${WORK}#g" > "${WORK}/call"
+sed -n '/^if ! rebuild_aide_database; then$/,/^fi$/p' "${SCRIPT}" | sed "s#/var/el_configurator#${WORK}#g" > "${WORK}/call"
 for rc in 0 1; do
     echo "___EL POST SCRIPT: SUCCESS___" > "${WORK}/state"
     # shellcheck disable=SC1091,SC2329

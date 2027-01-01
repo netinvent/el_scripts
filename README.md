@@ -46,6 +46,7 @@ The `el_configurator` script will provide the following setups:
     - Optional IT8613 support
     - Intel TCO Watchdog support
     - Tuned config profiles el-eco and el-perf
+        - On desktops with `tuned-ppd` (GNOME on Fedora and EL10), the power mode of the desktop decides instead, which is `balanced` unless changed. To use one of these profiles there, name it in `/etc/tuned/ppd.conf`, eg `balanced=el-eco`, then run `systemctl restart tuned-ppd`
 - Optional package installation if virtual machine is detected
     - Qemu guest agent setup on KVM machines
 - Optional enabling serial console on tty and grub interface
